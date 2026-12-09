@@ -1,20 +1,24 @@
-import jwt from 'jsonwebtoken';
-import { config } from '../config.js';
-import { AppError } from '../errors.js';
+import jwt from "jsonwebtoken";
+import { config } from "../config.js";
+import { AppError } from "../errors.js";
 
 // ГОТОВО. Middleware - функция (req, res, next) в цепочке обработки запроса.
 // requireAuth: проверяет JWT из заголовка и кладёт пользователя в req.user.
 export function requireAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  const [scheme, token] = header.split(' ');
-  if (scheme !== 'Bearer' || !token) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Требуется токен: Authorization: Bearer <token>');
+  const header = req.headers.authorization || "";
+  const [scheme, token] = header.split(" ");
+  if (scheme !== "Bearer" || !token) {
+    throw new AppError(
+      401,
+      "UNAUTHORIZED",
+      "Требуется токен: Authorization: Bearer <token>",
+    );
   }
   try {
     const payload = jwt.verify(token, config.jwtSecret);
     req.user = { id: payload.id, role: payload.role, email: payload.email };
   } catch {
-    throw new AppError(401, 'UNAUTHORIZED', 'Токен недействителен или истёк');
+    throw new AppError(401, "UNAUTHORIZED", "Токен недействителен или истёк");
   }
   next();
 }
@@ -31,5 +35,9 @@ export function requireAuth(req, res, next) {
 // Потом аудит: grep -rn "requireRole" server/src - все админ-ручки закрыты?
 // ═══════════════════════════════════════════════════════════════════
 export const requireRole = (role) => (req, res, next) => {
-  next(); // <- заглушка: дыра, которую ты закрываешь в день 3
+  if (req.user.role === role) {
+    next();
+  } else {
+    next(new AppError(403, "FORBIDDEN", "Недостаточно прав"));
+  }
 };
