@@ -1,7 +1,7 @@
-import { AppError } from '../../shared/errors.js';
-import { fail, asInt, asText } from '../../shared/validate.js';
-import * as repo from './repo.js';
-import * as roomsRepo from '../rooms/repo.js';
+import { AppError } from "../../shared/errors.js";
+import { fail, asInt, asText } from "../../shared/validate.js";
+import * as repo from "./repo.js";
+import * as roomsRepo from "../rooms/repo.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // ЭТО ТВОЙ ГЛАВНЫЙ ФАЙЛ ПРАКТИКИ (день 4). routes и repo готовы.
@@ -26,7 +26,27 @@ import * as roomsRepo from '../rooms/repo.js';
 //        isMine: занят && запись.userId === user.id }
 //      (тире в label - короткое "-", как в контракте!)
 export async function getSlots(roomId, date, user) {
-  throw new AppError(501, 'NOT_IMPLEMENTED', 'getSlots не реализован (день 4)');
+  if (!isCorrectDate(date))
+    throw new AppError(400, "VALIDATION", "Некорректная дата");
+
+  const room = await roomsRepo.findById(roomId);
+  if (!room || !room.isActive)
+    throw new AppError(404, "NOT_FOUND", "Комната не найдена");
+
+  const active = await repo.findActiveByRoomDate(roomId, date);
+
+  const result = [];
+  for (let h = 8; h <= 19; h++) {
+    const booking = active.find((b) => b.slot === h);
+    const isBusy = Boolean(booking);
+    result.push({
+      slot: h,
+      label: `${String(h).padStart(2, "0")}:00-${String(h + 1).padStart(2, "0")}:00`,
+      status: isBusy ? "busy" : "free",
+      isMine: isBusy && Number(booking.userId) === Number(user.id),
+    });
+  }
+  return result;
 }
 
 // ─── TODO(день 4): create ──────────────────────────────────────────
@@ -48,7 +68,34 @@ export async function getSlots(roomId, date, user) {
 //          throw err;
 //        }
 export async function create(user, body) {
-  throw new AppError(501, 'NOT_IMPLEMENTED', 'create не реализован (день 4)');
+  if (!isCorrectDate(body.date))
+    throw new AppError(400, "VALIDATION", "Некорректная дата");
+
+  const roomId = asInt(body.roomId, "roomId", { min: 1 });
+  const date = body.date;
+  const slot = asInt(body.slot, "slot", { min: 8, max: 19 });
+  const purpose = body.purpose ? asText(body.purpose, "purpose", { min: 0, max: 200 }) : "";
+
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  if (date === todayStr && slot <= now.getHours())
+    throw new AppError(400, "VALIDATION", "Слот уже начался или прошёл");
+
+  const room = await roomsRepo.findById(roomId);
+  if (!room || !room.isActive)
+    throw new AppError(404, "NOT_FOUND", "Комната не найдена");
+
+  if (await repo.existsActive(roomId, date, slot))
+    throw new AppError(409, "SLOT_TAKEN", "Слот уже занят");
+
+  try {
+    return await repo.insert({ userId: user.id, roomId, date, slot, purpose });
+  } catch (err) {
+    if (err.code === "23505")
+      throw new AppError(409, "SLOT_TAKEN", "Слот уже занят");
+    throw err;
+  }
 }
 
 // ─── TODO(день 4): listMy ──────────────────────────────────────────
@@ -56,7 +103,10 @@ export async function create(user, body) {
 // status необязателен; если пришёл - только 'active'|'cancelled', иначе 400.
 // return repo.findByUser(user.id, status);
 export async function listMy(user, status) {
-  throw new AppError(501, 'NOT_IMPLEMENTED', 'listMy не реализован (день 4)');
+  if (status && status !== "active" && status !== "cancelled")
+    throw new AppError(400, "VALIDATION", "status может быть active или cancelled");
+
+  return repo.findByUser(user.id, status);
 }
 
 // ─── TODO(день 4): cancel ──────────────────────────────────────────
@@ -69,7 +119,20 @@ export async function listMy(user, status) {
 // Отмена - это статус, НЕ DELETE: история сохраняется, слот освобождается
 // (частичный уникальный индекс допускает новую активную бронь).
 export async function cancel(user, id) {
-  throw new AppError(501, 'NOT_IMPLEMENTED', 'cancel не реализован (день 4)');
+  if (!Number.isInteger(id))
+    throw new AppError(400, "VALIDATION", "Некорректный id брони");
+
+  const booking = await repo.findById(id);
+  if (!booking)
+    throw new AppError(404, "NOT_FOUND", "Бронь не найдена");
+
+  if (booking.status === "cancelled")
+    throw new AppError(400, "VALIDATION", "Бронь уже отменена");
+
+  if (Number(booking.userId) !== Number(user.id) && user.role !== "admin")
+    throw new AppError(403, "FORBIDDEN", "Недостаточно прав");
+
+  return repo.setStatus(id, "cancelled");
 }
 
 // ─── TODO(день 4): listAll (админ) ─────────────────────────────────
@@ -77,5 +140,28 @@ export async function cancel(user, id) {
 // Фильтры опциональны: date - формат как выше; roomId - asInt({min:1}).
 // return repo.findAllWithNames({ date, roomId });
 export async function listAll(filters) {
-  throw new AppError(501, 'NOT_IMPLEMENTED', 'listAll не реализован (день 4)');
+  let date;
+  if (filters.date) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(filters.date))
+      throw new AppError(400, "VALIDATION", "Некорректная дата");
+    date = filters.date;
+  }
+
+  let roomId;
+  if (filters.roomId) roomId = asInt(filters.roomId, "roomId", { min: 1 });
+
+  return repo.findAllWithNames({ date, roomId });
+}
+
+function isCorrectDate(date) {
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const maxDate = new Date();
+  maxDate.setDate(maxDate.getDate() + 14);
+  const maxDateStr = `${maxDate.getFullYear()}-${String(maxDate.getMonth() + 1).padStart(2, "0")}-${String(maxDate.getDate()).padStart(2, "0")}`;
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < todayStr || date > maxDateStr)
+    return false;
+
+  return true;
 }
