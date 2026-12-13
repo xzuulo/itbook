@@ -8,8 +8,21 @@ import * as repo from "./repo.js";
 // capacity и floor - если пришли, провалидируй asInt(..., { min: 0 }).
 // Невалидные числа -> 400 (проверит stage4: capacity=abc).
 // ═══════════════════════════════════════════════════════════════════
-export async function list(filters) {
-  return repo.findAll();
+export async function list(filters = {}) {
+  const q = filters.q ? String(filters.q).trim() : "";
+  if (q.length > 100) fail('Поле "q": длина не больше 100 символов');
+
+  const capacity =
+    filters.capacity === undefined || filters.capacity === ""
+      ? undefined
+      : asInt(filters.capacity, "capacity", { min: 0, max: 500 });
+
+  const floor =
+    filters.floor === undefined || filters.floor === ""
+      ? undefined
+      : asInt(filters.floor, "floor", { min: 0, max: 20 });
+
+  return repo.findAll({ q, capacity, floor });
 }
 
 export async function getById(id) {
