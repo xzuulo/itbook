@@ -1,73 +1,190 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
+import { isSlotPast, maxDateStr, todayStr } from '../lib/format.js';
 import { useAuth } from '../store/auth.js';
-
-const todayStr = () => {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-};
 
 export function RoomSlotsPage() {
   const { id } = useParams();
   const token = useAuth((s) => s.token);
   const [date, setDate] = useState(todayStr());
+  const [room, setRoom] = useState(null);
   const [slots, setSlots] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [purpose, setPurpose] = useState('');
+  const [bookingSlot, setBookingSlot] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const load = useCallback(() => {
-    setError('');
-    api(`/api/rooms/${id}/slots?date=${date}`, { token })
-      .then(setSlots)
-      .catch((e) => setError(e.message));
-  }, [id, date, token]);
+  useEffect(() => {
+    if (!date) {
+      setLoading(false);
+      setSlots([]);
+      setLoadError('');
+      return undefined;
+    }
 
-  useEffect(() => { load(); }, [load]);
+    let ignore = false;
+    setLoading(true);
+    setLoadError('');
+
+    Promise.all([
+      api(`/api/rooms/${id}`, { token }),
+      api(`/api/rooms/${id}/slots?date=${encodeURIComponent(date)}`, { token }),
+    ])
+      .then(([roomData, slotData]) => {
+        if (ignore) return;
+        setRoom(roomData);
+        setSlots(slotData);
+      })
+      .catch((err) => {
+        if (!ignore) setLoadError(err.message || 'Не удалось загрузить расписание');
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+
+    return () => { ignore = true; };
+  }, [id, date, token, reloadKey]);
+
+  function onDateChange(e) {
+    setDate(e.target.value);
+    setActionError('');
+    setMessage('');
+  }
 
   async function book(slot) {
+    if (bookingSlot !== null) return;
+    setActionError('');
     setMessage('');
-    setError('');
+    setBookingSlot(slot.slot);
     try {
       await api('/api/bookings', {
         method: 'POST',
         token,
-        body: { roomId: Number(id), date, slot },
+        body: {
+          roomId: Number(id),
+          date,
+          slot: slot.slot,
+          purpose: purpose.trim(),
+        },
       });
-      setMessage(`Слот ${slot} забронирован`);
-      load();
-    } catch (e) {
-      setError(e.message);
+      setMessage(`Слот ${slot.label} забронирован.`);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setActionError(err.message || 'Не удалось забронировать слот');
+      if (err.status === 409) setReloadKey((k) => k + 1);
+    } finally {
+      setBookingSlot(null);
     }
   }
 
+  const today = todayStr();
+  const maxDate = maxDateStr();
+
   return (
     <section>
-      <h1>Слоты комнаты</h1>
-      <label>
-        Дата
-        <input type="date" value={date} min={todayStr()} onChange={(e) => setDate(e.target.value)} />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      {message && <p role="status">{message}</p>}
-      <table className="slots">
-        <thead>
-          <tr><th>Слот</th><th>Время</th><th>Статус</th><th></th></tr>
-        </thead>
-        <tbody>
-          {slots.map((s) => (
-            <tr key={s.slot} className={s.status === 'busy' ? 'slots__row--busy' : 'slots__row--free'}>
-              <td>{s.slot}</td>
-              <td>{s.label}</td>
-              <td>{s.status === 'busy' ? (s.isMine ? 'занят (моя)' : 'занят') : 'свободен'}</td>
-              <td>{s.status === 'free' && <button onClick={() => book(s.slot)}>Забронировать</button>}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {/* TODO(нед 2, дни 3-4): стилизация сетки, состояния загрузки/ошибки,
-          подсветка "моих" слотов; день 5 - сценарии (обновление, анимации) */}
+      <p className="back"><Link to="/">← Все комнаты</Link></p>
+
+      <div className="page-head">
+        <h1>{room?.name || 'Расписание комнаты'}</h1>
+        {room && (
+          <p>
+            Этаж {room.floor} · до {room.capacity} чел.
+            {room.description ? ` · ${room.description}` : ''}
+          </p>
+        )}
+      </div>
+
+      <div className="booking-toolbar">
+        <input
+          className="field field--date"
+          type="date"
+          aria-label="Дата"
+          value={date}
+          min={today}
+          max={maxDate}
+          onChange={onDateChange}
+          required
+        />
+        <input
+          className="field field--purpose"
+          type="text"
+          name="purpose"
+          placeholder="Цель брони (необязательно)"
+          aria-label="Цель брони"
+          maxLength={200}
+          value={purpose}
+          onChange={(e) => setPurpose(e.target.value)}
+        />
+      </div>
+
+      {actionError && <p className="notice notice--error" role="alert">{actionError}</p>}
+      {message && <p className="notice" role="status">{message}</p>}
+
+      {!date && (
+        <p className="state">Выберите дату, чтобы увидеть расписание.</p>
+      )}
+
+      {date && loadError && !loading && (
+        <div className="notice notice--error notice--row" role="alert">
+          <span>{loadError}</span>
+          <button className="btn btn--small" type="button" onClick={() => setReloadKey((k) => k + 1)}>
+            Повторить
+          </button>
+        </div>
+      )}
+
+      {date && loading && <p className="state" role="status">Загрузка слотов…</p>}
+
+      {date && !loading && !loadError && slots.length === 0 && (
+        <p className="state">На эту дату слотов нет.</p>
+      )}
+
+      {date && !loading && !loadError && slots.length > 0 && (
+        <ul className="slots">
+          {slots.map((slot) => {
+            const past = isSlotPast(date, slot.slot);
+            const mine = slot.status === 'busy' && slot.isMine;
+            const busy = slot.status === 'busy' && !slot.isMine;
+            const free = slot.status === 'free' && !past;
+            const isBooking = bookingSlot === slot.slot;
+
+            let modifier = ' slot--free';
+            let statusText = '';
+            if (mine) {
+              modifier = ' slot--mine';
+              statusText = 'Ваша бронь';
+            } else if (busy) {
+              modifier = ' slot--busy';
+              statusText = 'Занято';
+            } else if (past) {
+              modifier = ' slot--past';
+              statusText = 'Время прошло';
+            }
+
+            return (
+              <li className={`slot${modifier}`} key={slot.slot}>
+                <span className="slot__time">{slot.label}</span>
+                {free ? (
+                  <button
+                    className="btn btn--dark btn--small"
+                    type="button"
+                    disabled={bookingSlot !== null}
+                    onClick={() => book(slot)}
+                  >
+                    {isBooking ? 'Бронируем…' : 'Забронировать'}
+                  </button>
+                ) : (
+                  <span className="slot__status">{statusText}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

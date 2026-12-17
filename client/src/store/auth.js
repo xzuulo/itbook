@@ -1,8 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../api/client.js';
 
-// Сессия живёт в Zustand + дублируется в localStorage (переживает F5).
-// Пишет сюда ТОЛЬКО этот модуль; страницы читают через useAuth.
 const TOKEN_KEY = 'itbook_token';
 const USER_KEY = 'itbook_user';
 
@@ -17,13 +15,27 @@ function readSession() {
   }
 }
 
+function saveSession({ token, user }) {
+  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
 export const useAuth = create((set) => ({
   ...readSession(),
 
   async login(email, password) {
     const data = await api('/api/auth/login', { method: 'POST', body: { email, password } });
-    localStorage.setItem(TOKEN_KEY, data.token);
-    localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+    saveSession(data);
+    set({ token: data.token, user: data.user });
+    return data.user;
+  },
+
+  async register(name, email, password) {
+    const data = await api('/api/auth/register', {
+      method: 'POST',
+      body: { name, email, password },
+    });
+    saveSession(data);
     set({ token: data.token, user: data.user });
     return data.user;
   },

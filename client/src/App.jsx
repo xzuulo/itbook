@@ -3,6 +3,7 @@ import { RequireAuth } from './components/RequireAuth.jsx';
 import { RequireRole } from './components/RequireRole.jsx';
 import { Layout } from './components/Layout.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
+import { RegisterPage } from './pages/RegisterPage.jsx';
 import { RoomsPage } from './pages/RoomsPage.jsx';
 import { RoomSlotsPage } from './pages/RoomSlotsPage.jsx';
 import { MyBookingsPage } from './pages/MyBookingsPage.jsx';
@@ -13,6 +14,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
       <Route element={<RequireAuth />}>
         <Route element={<Layout />}>
           <Route path="/" element={<RoomsPage />} />
